@@ -301,12 +301,15 @@ _gn_args() {
   clang_base="$(dirname "$(dirname "$(readlink -f "$(command -v clang)")")")"
   local rust_args=""
   if [[ -n "${_rust_sysroot}" ]]; then
-    local rver rlib_dir removed_rlibs="" rlib
+    local rver rlib_dir removed_rlibs="" added_rlibs="" rlib
     rver="$(rustc -V)"
     rlib_dir="$(rustc --print target-libdir 2>/dev/null || true)"
     if [[ -n "$rlib_dir" && -d "$rlib_dir" ]]; then
       for rlib in memchr object profiler_builtins; do
         compgen -G "${rlib_dir}/lib${rlib}-*.rlib" >/dev/null || removed_rlibs+="${removed_rlibs:+,}\"${rlib}\""
+      done
+      for rlib in addr2line adler2 gimli miniz_oxide; do
+        compgen -G "${rlib_dir}/lib${rlib}-*.rlib" >/dev/null && added_rlibs+="${added_rlibs:+,}\"${rlib}\""
       done
     fi
     rust_args="
@@ -314,6 +317,7 @@ rust_sysroot_absolute=\"${_rust_sysroot}\"
 rust_bindgen_root=\"/usr\"
 rust_crubit_root=\"/opt/crubit\"
 rustc_version=\"${rver}\"
+added_rust_stdlib_libs=[${added_rlibs}]
 removed_rust_stdlib_libs=[${removed_rlibs}]"
   fi
   cat <<EOF
