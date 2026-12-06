@@ -14,6 +14,7 @@ pkgbase = chromium-ash-de
 	makedepends = cairo
 	makedepends = chromium-build-gn
 	makedepends = clang>=24
+	makedepends = clang-libs
 	makedepends = compiler-rt>=24
 	makedepends = crubit
 	makedepends = dav1d

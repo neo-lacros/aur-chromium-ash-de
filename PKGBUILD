@@ -87,6 +87,7 @@ makedepends=(
   'cairo'
   'chromium-build-gn'
   'clang>=24'
+  'clang-libs'
   'compiler-rt>=24'
   'crubit'
   'dav1d'
@@ -331,8 +332,9 @@ _setup_rust() {
 }
 
 _gn_args() {
-  local clang_base
+  local clang_base py_platlib
   clang_base="$(dirname "$(dirname "$(readlink -f "$(command -v clang)")")")"
+  py_platlib="$(python3 -c 'import sysconfig; print(sysconfig.get_path("platlib"))')"
   local rust_args=""
   if [[ -n "${_rust_sysroot}" ]]; then
     local rver rlib_dir removed_rlibs="" added_rlibs="" rlib
@@ -371,6 +373,8 @@ chrome_pgo_phase=0
 use_clang_modules=false
 use_system_libffi=true
 use_system_libjpeg=true
+v8_metagen_libclang_so="/usr/lib/libclang.so"
+v8_metagen_libclang_bindings_dir="${py_platlib}"
 use_libseat=true${rust_args}
 EOF
 }
