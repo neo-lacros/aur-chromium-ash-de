@@ -1,12 +1,14 @@
 # Maintainer: Shadichy <shadichy@blisslabs.org>
 # chromium-ash-de: Chromium for ChromeOS with the Ash desktop stack - Arch
-# Linux package. Built from upstream Chromium with the Ash platform enabled;
-# set CROS_LOCAL_SRC to a local ChromiumOS checkout to build it instead of the
-# upstream git URL.
+# Linux package. Consumes all canonical Tier 0-3 chromium-ash-* prebuilt
+# packages and compiles only the final executables (chrome,
+# chrome_crashpad_handler, chrome_sandbox, mojo_proxy) and data assets.
+# Set CROS_LOCAL_SRC to a local ChromiumOS checkout to build from it instead
+# of the upstream lite tarball.
 
 pkgname=('chromium-ash-de')
 pkgver=160.0.8177.0
-pkgrel=1
+pkgrel=9
 pkgdesc='Chromium for ChromeOS with the Ash desktop environment'
 url='https://chromium.googlesource.com/chromium/src.git'
 arch=('x86_64')
@@ -42,6 +44,23 @@ depends=(
   'seatd'
   'systemd-libs'
   'wayland'
+  'chromium-ash-base'
+  'chromium-ash-skia'
+  'chromium-ash-v8'
+  'chromium-ash-net'
+  'chromium-ash-ozone'
+  'chromium-ash-gpu-viz'
+  'chromium-ash-aura'
+  'chromium-ash-blink'
+  'chromium-ash-content'
+  'chromium-ash-components'
+  'chromium-ash-lib'
+  'chromium-ash-exo'
+  'chromium-ash-app-settings'
+  'chromium-ash-app-files'
+  'chromium-ash-app-camera'
+  'chromium-ash-app-media'
+  'chromium-ash-app-diagnostics'
 )
 
 makedepends=(
@@ -93,13 +112,16 @@ makedepends=(
   'python'
   'python-jinja'
   're2'
-  'rust'
+  'rustup'
+  'rust-bindgen'
   'seatd'
   'snappy'
   'speech-dispatcher'
   'vulkan-headers'
   'wayland'
   'wayland-protocols'
+  'cros-dbus-client-headers'
+  'cros-protofiles'
 )
 
 _local_src_dir=""
@@ -122,40 +144,12 @@ if [[ -n "${_local_src_dir}" ]]; then
   source=()
   sha256sums=()
 else
-  source=("src::git+https://chromium.googlesource.com/chromium/src.git#tag=${pkgver}")
+  source=("https://commondatastorage.googleapis.com/chromium-browser-official/chromium-${pkgver}-lite.tar.xz")
   sha256sums=('SKIP')
 fi
 
-source+=(
-  'patches/0001-exo-wayland-protocols-xdg-and-cursor.patch'
-  'patches/0002-exo-wayland-text-input-v3-and-input-method-v2.patch'
-  'patches/0003-ozone-drm-evdev-libseat-support.patch'
-  'patches/0004-ash-arch-standalone-gn-and-flags.patch'
-  'patches/0005-ash-sni-appindicator-tray-host.patch'
-  'patches/0006-ash-freedesktop-notifications-host.patch'
-  'patches/0007-ash-xdg-desktop-app-publisher-and-shelf.patch'
-  'patches/0008-ash-neo-lacros-shell-only-mode.patch'
-  'patches/0009-ash-kimpanel-host.patch'
-  'patches/0010-ash-m160-arch-compile-fixes.patch'
-  'patches/0011-ash-drm-non-cros-display-and-egl.patch'
-  'patches/0012-ash-kimpanel-dbus-and-drm-shell.patch'
-  'LICENSE'
-)
-sha256sums+=(
-  'df0dc5cac13dff36ef35229d740fba00e21826ce85db2a49cfffca6851500814'
-  '58f665188c3b8ee9380399376c9521f83936797c9b589e317081900356a218ee'
-  'd6ddf9631c23010c6c7aa81c6c2fe60424d601f881b2c8337cf7c64897d01a28'
-  '42e2287cf11ec03546fcf09f0f58b22d245e116fa9a3ec870903d38081edf625'
-  '8f633186ff429fcded8e159080c6d1704aca71c5b8f9bb021e62e8027d684e42'
-  '3d172bf8952010926e99e0c156cd65ee63f08e1dc393e6371607f701ff596c8b'
-  '735154aad8c66516a987c7a9f550cb28e88b10d81469fa6c698a7a93b33bf98e'
-  '5dc95291d9a96e13eb95238f08e5aa358e8fcc331557739967eadcbb8668d79a'
-  'c41f9ea7bf7fdb183eba1e9cb419320350af927063ccebfa969b7aa5b0bfb745'
-  '02f4e4f280ff1a5babea7819b17eb8644f1007cb4cd1385b1d6baf4f0dd5b636'
-  '27f6087691bec7983b154001a33ebcb2560ae5124a8bac63a46efbcbfc0023ca'
-  'aa5df74ba7c7c69001e18bae88e221d7f84203ef3bcc42e44edf405c07984230'
-  'abc028edc33b694f90cc4a6cbf8abd75112a255a744505df63cab3c57e4f201c'
-)
+source+=('LICENSE')
+sha256sums+=('abc028edc33b694f90cc4a6cbf8abd75112a255a744505df63cab3c57e4f201c')
 
 _materialize_overlay_dir() {
   local work_root="$1"
@@ -175,7 +169,7 @@ _materialize_overlay_dir() {
   shopt -s dotglob nullglob
   for entry in "$orig"/*; do
     name="$(basename "$entry")"
-    [[ "$name" == ".git" ]] && continue
+    [[ "$name" == ".git" || "$name" == "out" ]] && continue
     [[ -e "$dst/$name" || -L "$dst/$name" ]] && continue
     ln -s "$entry" "$dst/$name"
   done
@@ -189,11 +183,12 @@ _prepare_local_overlay() {
   mkdir -p "$work_root"
   _materialize_overlay_dir "$work_root" "$src_root" ""
 
+  local _gn_share="${CHROMIUM_BUILD_GN_DIR:-/usr/share/chromium-build-gn}"
   local -a touched=()
   mapfile -t touched < <(
     grep -hE "^(---|\+\+\+) [ab]/" \
-      "$srcdir"/000[1-9]*.patch \
-      "$srcdir"/001[0-9]-*.patch \
+      "$_gn_share"/ash/fixes/*.patch \
+      "$_gn_share"/ash/stubs/*.patch \
       | sed -E "s#^(---|\+\+\+) [ab]/##" \
       | cut -f1 \
       | sort -u
@@ -280,87 +275,127 @@ _prepare_local_overlay() {
   done
 }
 
-prepare() {
-  export PATH="/usr/local/bin:$PATH"
-  local clang_base_path
-  clang_base_path="$(dirname "$(dirname "$(readlink -f "$(command -v clang)")")")"
+_rust_sysroot=""
+_setup_rust() {
+  if [[ -x "${srcdir}/src/third_party/rust-toolchain/bin/rustc" ]]; then
+    _rust_sysroot=""
+    return
+  fi
+  export RUSTUP_HOME="${RUSTUP_HOME:-${srcdir}/rustup}"
+  export CARGO_HOME="${CARGO_HOME:-${srcdir}/cargo}"
+  local tc="nightly-2026-11-20" drv_so="" drv_info=""
+  drv_so="$(ldd /opt/crubit/bin/cc_bindings_from_rs 2>/dev/null | awk '/librustc_driver/{print $3; exit}')"
+  drv_info="$(grep -aoE '1\.[0-9]+\.[0-9]+-nightly \([0-9a-f]+ [0-9-]+\)' /opt/crubit/lib/librustc_driver-*.so ${drv_so:+"$drv_so"} 2>/dev/null | head -n1 || true)"
+  if [[ "$drv_info" =~ ([0-9]{4}-[0-9]{2}-[0-9]{2}) ]]; then
+    tc="nightly-$(date -d "${BASH_REMATCH[1]} + 1 day" +%F)"
+  fi
+  _rust_sysroot="${RUSTUP_HOME}/toolchains/${tc}-x86_64-unknown-linux-gnu"
+  if [[ ! -x "${_rust_sysroot}/bin/rustc" ]]; then
+    rustup toolchain install "${tc}" --profile minimal --no-self-update -c rust-src >&2
+  fi
+  export PATH="${_rust_sysroot}/bin:${PATH}"
+}
 
+_gn_args() {
+  local clang_base
+  clang_base="$(dirname "$(dirname "$(readlink -f "$(command -v clang)")")")"
+  local rust_args=""
+  if [[ -n "${_rust_sysroot}" ]]; then
+    local rver rlib_dir removed_rlibs="" rlib
+    rver="$(rustc -V)"
+    rlib_dir="$(rustc --print target-libdir 2>/dev/null || true)"
+    if [[ -n "$rlib_dir" && -d "$rlib_dir" ]]; then
+      for rlib in memchr object profiler_builtins; do
+        compgen -G "${rlib_dir}/lib${rlib}-*.rlib" >/dev/null || removed_rlibs+="${removed_rlibs:+,}\"${rlib}\""
+      done
+    fi
+    rust_args="
+rust_sysroot_absolute=\"${_rust_sysroot}\"
+rust_bindgen_root=\"/usr\"
+rust_crubit_root=\"/opt/crubit\"
+rustc_version=\"${rver}\"
+removed_rust_stdlib_libs=[${removed_rlibs}]"
+  fi
+  cat <<EOF
+clang_base_path="${clang_base}"
+clang_use_chrome_plugins=false
+target_os="chromeos"
+is_component_build=true
+is_debug=false
+dcheck_always_on=false
+symbol_level=0
+blink_symbol_level=0
+use_sysroot=false
+use_thin_lto=false
+concurrent_links=1
+treat_warnings_as_errors=false
+chrome_pgo_phase=0
+use_clang_modules=false
+use_system_libffi=true
+use_libseat=true${rust_args}
+EOF
+}
+
+prepare() {
   _resolve_local_src
   if [[ -n "${_local_src_dir}" ]]; then
-    _prepare_local_overlay "${_local_src_dir}" "$srcdir/src"
+    _prepare_local_overlay "${_local_src_dir}" "${srcdir}/src"
+  elif [[ -d "${srcdir}/chromium-${pkgver}" ]]; then
+    rm -rf "${srcdir}/src"
+    ln -s "${srcdir}/chromium-${pkgver}" "${srcdir}/src"
+  fi
+  if [[ ! -x "${srcdir}/src/third_party/node/linux/node-linux-x64/bin/node" ]]; then
+    mkdir -p "${srcdir}/src/third_party/node/linux/node-linux-x64/bin"
+    ln -sf /usr/bin/node "${srcdir}/src/third_party/node/linux/node-linux-x64/bin/node"
+  fi
+  if [[ ! -x "${srcdir}/src/third_party/cpython3/host/bin/python3" ]]; then
+    mkdir -p "${srcdir}/src/third_party/cpython3/host/bin"
+    ln -sf /usr/bin/python3 "${srcdir}/src/third_party/cpython3/host/bin/python3"
   fi
 
-  cd "$srcdir/src"
-  local _patch
-  for _patch in \
-    "$srcdir/0001-exo-wayland-protocols-xdg-and-cursor.patch" \
-    "$srcdir/0002-exo-wayland-text-input-v3-and-input-method-v2.patch" \
-    "$srcdir/0003-ozone-drm-evdev-libseat-support.patch" \
-    "$srcdir/0004-ash-arch-standalone-gn-and-flags.patch" \
-    "$srcdir/0005-ash-sni-appindicator-tray-host.patch" \
-    "$srcdir/0006-ash-freedesktop-notifications-host.patch" \
-    "$srcdir/0007-ash-xdg-desktop-app-publisher-and-shelf.patch" \
-    "$srcdir/0008-ash-neo-lacros-shell-only-mode.patch" \
-    "$srcdir/0009-ash-kimpanel-host.patch" \
-    "$srcdir/0010-ash-m160-arch-compile-fixes.patch" \
-    "$srcdir/0011-ash-drm-non-cros-display-and-egl.patch" \
-    "$srcdir/0012-ash-kimpanel-dbus-and-drm-shell.patch"
-  do
-    patch -Np1 --fuzz=0 < "$_patch"
-  done
-
-  gn gen "$srcdir/out/Default" --args="
-    clang_base_path=\"${clang_base_path}\"
-    clang_use_chrome_plugins=false
-    target_os=\"chromeos\"
-    is_component_build=true
-    is_debug=false
-    dcheck_always_on=false
-    symbol_level=0
-    blink_symbol_level=0
-    use_sysroot=false
-    use_thin_lto=false
-    concurrent_links=1
-    treat_warnings_as_errors=false
-    chrome_pgo_phase=0
-    use_libseat=true
-    use_system_libffi=true
-  "
+  chromium-ash-apply-fixes --src "${srcdir}/src"
 }
 
 build() {
-  export PATH="/usr/local/bin:$PATH"
-  ninja -j"$(nproc)" -C "$srcdir/out/Default" chrome chrome_crashpad_handler
+  # Build images can ship protobuf.pc and protobuf-lite.pc with a Conflicts
+  # rule for identical versions; the conflict is spurious for our builds.
+  export PKG_CONFIG_IGNORE_CONFLICTS=1
+  export RUSTC_BOOTSTRAP=1
+  export PATH="/usr/local/bin:/opt/chromium-clang/bin:${PATH}"
+  export LD_LIBRARY_PATH="/usr/lib/chromium-ash-de${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  _setup_rust
+  cd "${srcdir}/src"
+  local stub_args
+  stub_args="$(chromium-ash-apply-prebuilt --src "${srcdir}/src" base skia all)"
+  gn gen "${srcdir}/out/Default" --args="$(_gn_args) ${stub_args}"
+  ninja -j"$(nproc)" -C "${srcdir}/out/Default" chrome chrome_crashpad_handler chrome_sandbox mojo_proxy
 }
 
 package() {
-  cd "$srcdir/out/Default"
+  cd "${srcdir}/out/Default"
 
   install -d \
-    "$pkgdir/usr/bin" \
-    "$pkgdir/usr/lib/chromium-ash-de" \
-    "$pkgdir/usr/lib/chromium-ash-de/locales"
+    "${pkgdir}/usr/bin" \
+    "${pkgdir}/usr/lib/chromium-ash-de" \
+    "${pkgdir}/usr/lib/chromium-ash-de/locales"
 
-  install -Dm755 chrome "$pkgdir/usr/lib/chromium-ash-de/chrome"
-  install -Dm755 chrome_crashpad_handler "$pkgdir/usr/lib/chromium-ash-de/chrome_crashpad_handler"
-  install -Dm755 chrome_sandbox "$pkgdir/usr/lib/chromium-ash-de/chrome_sandbox"
-  install -Dm755 mojo_proxy "$pkgdir/usr/lib/chromium-ash-de/mojo_proxy"
+  install -Dm755 chrome "${pkgdir}/usr/lib/chromium-ash-de/chrome"
+  install -Dm755 chrome_crashpad_handler "${pkgdir}/usr/lib/chromium-ash-de/chrome_crashpad_handler"
+  install -Dm755 chrome_sandbox "${pkgdir}/usr/lib/chromium-ash-de/chrome_sandbox"
+  install -Dm755 mojo_proxy "${pkgdir}/usr/lib/chromium-ash-de/mojo_proxy"
 
-  install -Dm644 icudtl.dat "$pkgdir/usr/lib/chromium-ash-de/icudtl.dat"
-  install -Dm644 snapshot_blob.bin "$pkgdir/usr/lib/chromium-ash-de/snapshot_blob.bin"
-  install -Dm644 vk_swiftshader_icd.json "$pkgdir/usr/lib/chromium-ash-de/vk_swiftshader_icd.json"
-  install -Dm644 metadata.json "$pkgdir/usr/lib/chromium-ash-de/metadata.json"
+  install -Dm644 icudtl.dat "${pkgdir}/usr/lib/chromium-ash-de/icudtl.dat"
+  install -Dm644 snapshot_blob.bin "${pkgdir}/usr/lib/chromium-ash-de/snapshot_blob.bin"
+  install -Dm644 vk_swiftshader_icd.json "${pkgdir}/usr/lib/chromium-ash-de/vk_swiftshader_icd.json"
+  install -Dm644 metadata.json "${pkgdir}/usr/lib/chromium-ash-de/metadata.json"
 
-  install -Dm644 chrome_100_percent.pak "$pkgdir/usr/lib/chromium-ash-de/chrome_100_percent.pak"
-  install -Dm644 chrome_200_percent.pak "$pkgdir/usr/lib/chromium-ash-de/chrome_200_percent.pak"
-  install -Dm644 resources.pak "$pkgdir/usr/lib/chromium-ash-de/resources.pak"
-  install -Dm644 keyboard_resources.pak "$pkgdir/usr/lib/chromium-ash-de/keyboard_resources.pak"
-  install -Dm644 headless_command_resources.pak "$pkgdir/usr/lib/chromium-ash-de/headless_command_resources.pak"
+  install -Dm644 chrome_100_percent.pak "${pkgdir}/usr/lib/chromium-ash-de/chrome_100_percent.pak"
+  install -Dm644 chrome_200_percent.pak "${pkgdir}/usr/lib/chromium-ash-de/chrome_200_percent.pak"
+  install -Dm644 resources.pak "${pkgdir}/usr/lib/chromium-ash-de/resources.pak"
+  install -Dm644 keyboard_resources.pak "${pkgdir}/usr/lib/chromium-ash-de/keyboard_resources.pak"
+  install -Dm644 headless_command_resources.pak "${pkgdir}/usr/lib/chromium-ash-de/headless_command_resources.pak"
 
-  find . -maxdepth 1 -name '*.so*' ! -name '*.TOC' \
-    -exec cp -a --no-preserve=ownership -t "$pkgdir/usr/lib/chromium-ash-de" {} +
-
-  cp -a --no-preserve=ownership locales/*.pak "$pkgdir/usr/lib/chromium-ash-de/locales/"
+  cp -a --no-preserve=ownership locales/*.pak "${pkgdir}/usr/lib/chromium-ash-de/locales/"
   cp -a --no-preserve=ownership \
     resources \
     MEIPreload \
@@ -368,24 +403,24 @@ package() {
     angledata \
     dbus \
     mojo_service_manager \
-    "$pkgdir/usr/lib/chromium-ash-de/"
+    "${pkgdir}/usr/lib/chromium-ash-de/"
 
-  chmod -R u+rwX,go+rX,go-w "$pkgdir/usr/lib/chromium-ash-de"
+  chmod -R u+rwX,go+rX,go-w "${pkgdir}/usr/lib/chromium-ash-de"
 
-  cat > "$pkgdir/usr/bin/ash-shell" <<'EOF'
+  cat > "${pkgdir}/usr/bin/ash-shell" <<'EOF'
 #!/usr/bin/env sh
 exec /usr/lib/chromium-ash-de/chrome "$@"
 EOF
-  chmod 755 "$pkgdir/usr/bin/ash-shell"
+  chmod 755 "${pkgdir}/usr/bin/ash-shell"
 
-  cat > "$pkgdir/usr/bin/chromium-ash" <<'EOF'
+  cat > "${pkgdir}/usr/bin/chromium-ash" <<'EOF'
 #!/usr/bin/env sh
 exec /usr/lib/chromium-ash-de/chrome "$@"
 EOF
-  chmod 755 "$pkgdir/usr/bin/chromium-ash"
+  chmod 755 "${pkgdir}/usr/bin/chromium-ash"
 
   install -Dm644 \
-    "$srcdir/src/chrome/app/theme/chromium/linux/product_logo_128.png" \
-    "$pkgdir/usr/share/pixmaps/chromium-ash-de.png"
-  install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    "${srcdir}/src/chrome/app/theme/chromium/linux/product_logo_128.png" \
+    "${pkgdir}/usr/share/pixmaps/chromium-ash-de.png"
+  install -Dm644 "${srcdir}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }
