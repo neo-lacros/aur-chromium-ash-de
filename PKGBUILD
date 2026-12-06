@@ -95,6 +95,7 @@ makedepends=(
   'flex'
   'git'
   'gn'
+  'go'
   'gperf'
   'gtk3'
   'jsoncpp'
@@ -389,6 +390,10 @@ prepare() {
   if [[ ! -x "${srcdir}/src/third_party/cpython3/host/bin/python3" ]]; then
     mkdir -p "${srcdir}/src/third_party/cpython3/host/bin"
     ln -sf /usr/bin/python3 "${srcdir}/src/third_party/cpython3/host/bin/python3"
+  fi
+  if [[ ! -x "${srcdir}/src/third_party/dawn/tools/golang/linux-amd64/bin/go" ]]; then
+    mkdir -p "${srcdir}/src/third_party/dawn/tools/golang/linux-amd64/bin"
+    ln -sf /usr/bin/go "${srcdir}/src/third_party/dawn/tools/golang/linux-amd64/bin/go"
   fi
   if [[ ! -e "${srcdir}/src/third_party/brotli/BUILD.gn.orig" ]]; then
     python3 "${srcdir}/src/build/linux/unbundle/replace_gn_files.py" --system-libraries brotli dav1d flac libaom libdrm libjpeg libusb libwebp libxml libxslt opus
