@@ -290,9 +290,10 @@ _setup_rust() {
     tc="nightly-$(date -d "${BASH_REMATCH[1]} + 1 day" +%F)"
   fi
   _rust_sysroot="${RUSTUP_HOME}/toolchains/${tc}-x86_64-unknown-linux-gnu"
-  if [[ ! -x "${_rust_sysroot}/bin/rustc" ]]; then
-    rustup toolchain install "${tc}" --profile minimal --no-self-update -c rust-src >&2
+  if [[ ! -x "${_rust_sysroot}/bin/rustc" || ! -x "${_rust_sysroot}/bin/rustfmt" ]]; then
+    rustup toolchain install "${tc}" --profile minimal --no-self-update -c rust-src -c rustfmt >&2
   fi
+  export RUSTUP_TOOLCHAIN="${tc}"
   export PATH="${_rust_sysroot}/bin:${PATH}"
 }
 
