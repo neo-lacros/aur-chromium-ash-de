@@ -311,6 +311,8 @@ _setup_rust() {
     _rust_sysroot=""
     return
   fi
+  export HOME="${HOME:-${srcdir}}"
+  [[ -w "${HOME}" ]] || export HOME="${srcdir}"
   export RUSTUP_HOME="${RUSTUP_HOME:-${srcdir}/rustup}"
   export CARGO_HOME="${CARGO_HOME:-${srcdir}/cargo}"
   local tc="nightly-2026-11-20" drv_so="" drv_info=""
