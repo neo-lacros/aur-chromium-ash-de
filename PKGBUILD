@@ -8,7 +8,7 @@
 
 pkgname=('chromium-ash-de')
 pkgver=160.0.8177.0
-pkgrel=9
+pkgrel=10
 pkgdesc='Chromium for ChromeOS with the Ash desktop environment'
 url='https://chromium.googlesource.com/chromium/src.git'
 arch=('x86_64')
@@ -18,14 +18,21 @@ options=('!strip' '!debug')
 
 depends=(
   'alsa-lib'
+  'aom'
+  'brotli'
+  'dav1d'
   'dbus'
   'expat'
+  'flac'
   'fontconfig'
   'glibc'
   'libdrm'
   'libffi'
   'libgcc'
   'libglvnd'
+  'libjpeg-turbo'
+  'libusb'
+  'libwebp'
   'libx11'
   'libxau'
   'libxcb'
@@ -35,15 +42,22 @@ depends=(
   'libxext'
   'libxfixes'
   'libxkbcommon'
+  'libxml2'
   'libxrandr'
   'libxrender'
+  'libxslt'
   'libxtst'
   'mesa'
   'nspr'
   'nss'
+  'opus'
   'seatd'
   'systemd-libs'
   'wayland'
+  'cros-chromium-core-libs'
+  'cros-chromium-gpu-libs'
+  'cros-chromium-media-libs'
+  'cros-chromium-pdfium'
   'chromium-ash-base'
   'chromium-ash-skia'
   'chromium-ash-v8'
@@ -65,9 +79,11 @@ depends=(
 
 makedepends=(
   'alsa-lib'
+  'aom'
   'at-spi2-core'
   'bison'
   'bluez-libs'
+  'brotli'
   'cairo'
   'chromium-build-gn'
   'clang>=24'
@@ -88,11 +104,14 @@ makedepends=(
   'libevdev'
   'libffi'
   'libinput'
+  'libjpeg-turbo'
   'libpulse'
   'libsecret'
   'libusb'
   'libva'
+  'libwebp'
   'libxkbcommon'
+  'libxml2'
   'libxslt'
   'libxtst'
   'libxss'
@@ -267,6 +286,17 @@ _prepare_local_overlay() {
     done
     shopt -u dotglob nullglob
   fi
+  for rel in third_party/brotli third_party/dav1d third_party/flac third_party/libaom third_party/libdrm third_party/libusb third_party/libwebp third_party/libxml third_party/libxslt third_party/opus; do
+    if [[ -L "$work_root/$rel" ]]; then
+      _materialize_overlay_dir "$work_root" "$src_root" "$rel"
+    fi
+    if [[ -L "$work_root/$rel/BUILD.gn" ]]; then
+      cp --remove-destination "$src_root/$rel/BUILD.gn" "$work_root/$rel/BUILD.gn"
+    fi
+  done
+  if [[ -L "$work_root/third_party/libjpeg.gni" ]]; then
+    cp --remove-destination "$src_root/third_party/libjpeg.gni" "$work_root/third_party/libjpeg.gni"
+  fi
   for sub in ui/webui ui/file_manager ash/webui chrome/browser/resources components/webui; do
     if [[ -L "$work_root/$sub" ]]; then
       rm "$work_root/$sub"
@@ -337,6 +367,7 @@ treat_warnings_as_errors=false
 chrome_pgo_phase=0
 use_clang_modules=false
 use_system_libffi=true
+use_system_libjpeg=true
 use_libseat=true${rust_args}
 EOF
 }
@@ -357,6 +388,9 @@ prepare() {
     mkdir -p "${srcdir}/src/third_party/cpython3/host/bin"
     ln -sf /usr/bin/python3 "${srcdir}/src/third_party/cpython3/host/bin/python3"
   fi
+  if [[ ! -e "${srcdir}/src/third_party/brotli/BUILD.gn.orig" ]]; then
+    python3 "${srcdir}/src/build/linux/unbundle/replace_gn_files.py" --system-libraries brotli dav1d flac libaom libdrm libjpeg libusb libwebp libxml libxslt opus
+  fi
 
   chromium-ash-apply-fixes --src "${srcdir}/src"
 }
@@ -371,7 +405,12 @@ build() {
   _setup_rust
   cd "${srcdir}/src"
   local stub_args
-  stub_args="$(chromium-ash-apply-prebuilt --src "${srcdir}/src" base skia all)"
+  stub_args="$(chromium-ash-apply-prebuilt --src "${srcdir}/src" \
+    --exclude //chrome:chrome_initial \
+    --exclude //chromeos/ash/components/mojo_proxy/service:mojo_proxy \
+    --exclude //components/crash/core/app:chrome_crashpad_handler \
+    --exclude //sandbox/linux:chrome_sandbox \
+    base skia all)"
   gn gen "${srcdir}/out/Default" --args="$(_gn_args) ${stub_args}"
   ninja -j"$(nproc)" -C "${srcdir}/out/Default" chrome chrome_crashpad_handler chrome_sandbox mojo_proxy
 }
