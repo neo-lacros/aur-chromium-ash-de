@@ -8,7 +8,7 @@
 
 pkgname=('chromium-ash-de')
 pkgver=160.0.8177.0
-pkgrel=18
+pkgrel=19
 pkgdesc='Chromium for ChromeOS with the Ash desktop environment'
 url='https://chromium.googlesource.com/chromium/src.git'
 arch=('x86_64')
@@ -450,7 +450,15 @@ build() {
       export LD_PRELOAD="${_stub_dir}/libash_rust_stub.so${LD_PRELOAD:+:${LD_PRELOAD}}"
     fi
   fi
-  gn gen "${srcdir}/out/Default" --args="$(_gn_args) ${stub_args}"
+  # Write args.gn directly (and log it) instead of relying on --args: the CI
+  # build hit the "Missing sysroot" assert as if none of these args were
+  # applied, and this makes the effective args visible in the build log.
+  local _gn_arg_str
+  _gn_arg_str="$(_gn_args) ${stub_args}"
+  mkdir -p "${srcdir}/out/Default"
+  printf '%s\n' "${_gn_arg_str}" > "${srcdir}/out/Default/args.gn"
+  echo "==> gn args: ${_gn_arg_str}" >&2
+  gn gen "${srcdir}/out/Default"
   # Codegen targets whose generated headers are consumed by chrome's sources, but
   # which the prebuilt stubbing removes from chrome's target graph: build them
   # in a separate pass so the generated headers exist before compiling.
