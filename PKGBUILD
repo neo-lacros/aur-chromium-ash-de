@@ -8,7 +8,7 @@
 
 pkgname=('chromium-ash-de')
 pkgver=160.0.8177.0
-pkgrel=10
+pkgrel=18
 pkgdesc='Chromium for ChromeOS with the Ash desktop environment'
 url='https://chromium.googlesource.com/chromium/src.git'
 arch=('x86_64')
@@ -381,7 +381,10 @@ EOF
 
 prepare() {
   _resolve_local_src
-  if [[ -n "${_local_src_dir}" ]]; then
+  # CROS_KEEP_SRC=1 reuses an existing staged tree (dirty/incremental builds).
+  if [[ "${CROS_KEEP_SRC:-0}" == 1 && -d "${srcdir}/src" ]]; then
+    :
+  elif [[ -n "${_local_src_dir}" ]]; then
     _prepare_local_overlay "${_local_src_dir}" "${srcdir}/src"
   elif [[ -d "${srcdir}/chromium-${pkgver}" ]]; then
     rm -rf "${srcdir}/src"
@@ -411,6 +414,10 @@ build() {
   # rule for identical versions; the conflict is spurious for our builds.
   export PKG_CONFIG_IGNORE_CONFLICTS=1
   export RUSTC_BOOTSTRAP=1
+  # The overlay stages sources as symlinks; esbuild resolves importer paths to
+  # the real checkout, so tell the devtools esbuild fallback where it lives.
+  export CROS_REAL_SRC="${_local_src_dir}"
+  export NODE_OPTIONS="--preserve-symlinks-main --preserve-symlinks"
   export PATH="/usr/local/bin:/opt/chromium-clang/bin:${PATH}"
   export LD_LIBRARY_PATH="/usr/lib/chromium-ash-de${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   _setup_rust
@@ -422,7 +429,39 @@ build() {
     --exclude //components/crash/core/app:chrome_crashpad_handler \
     --exclude //sandbox/linux:chrome_sandbox \
     base skia all)"
+  # Host tools (e.g. make_top_domain_list_variables) link the prebuilt
+  # Chromium DSOs. Those DSOs leave Rust std symbols to the chrome binary at
+  # runtime, so build-time tools get harmless stub definitions instead.
+  local _stub_dir="${srcdir}/rust-stub" _stub_sym _stub_i=0
+  if compgen -G "/usr/lib/chromium-ash-de/*.so" > /dev/null; then
+    mkdir -p "${_stub_dir}"
+    nm -D --undefined-only /usr/lib/chromium-ash-de/*.so 2>/dev/null |
+      awk '$2 ~ /^_R/ {print $2}' | sort -u > "${_stub_dir}/syms.txt" || true
+    if [[ -s "${_stub_dir}/syms.txt" ]]; then
+      {
+        echo 'extern "C" {'
+        while read -r _stub_sym; do
+          echo "void s${_stub_i}() asm(\"${_stub_sym}\"); void s${_stub_i}() {}"
+          _stub_i=$((_stub_i + 1))
+        done < "${_stub_dir}/syms.txt"
+        echo '}'
+      } > "${_stub_dir}/stub.cc"
+      clang++ -shared -fPIC -O1 -o "${_stub_dir}/libash_rust_stub.so" "${_stub_dir}/stub.cc"
+      export LD_PRELOAD="${_stub_dir}/libash_rust_stub.so${LD_PRELOAD:+:${LD_PRELOAD}}"
+    fi
+  fi
   gn gen "${srcdir}/out/Default" --args="$(_gn_args) ${stub_args}"
+  # Codegen targets whose generated headers are consumed by chrome's sources, but
+  # which the prebuilt stubbing removes from chrome's target graph: build them
+  # in a separate pass so the generated headers exist before compiling.
+  local -a _gn_codegen_targets=(
+    'components/web_package/mojom:mojom'
+    'gen/services/network/trust_tokens/proto/public.pb.h'
+    'chromeos/ash/components/phonehub/proto:proto'
+    'chromeos/ash/services/cros_healthd/public/mojom:event_reporter'
+    'device/vr/public/mojom:vr_service'
+  )
+  ninja -j"$(nproc)" -C "${srcdir}/out/Default" "${_gn_codegen_targets[@]}"
   ninja -j"$(nproc)" -C "${srcdir}/out/Default" chrome chrome_crashpad_handler chrome_sandbox mojo_proxy
 }
 
