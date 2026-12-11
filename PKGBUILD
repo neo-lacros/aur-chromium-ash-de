@@ -8,7 +8,7 @@
 
 pkgname=('chromium-ash-de')
 pkgver=160.0.8177.0
-pkgrel=19
+pkgrel=20
 pkgdesc='Chromium for ChromeOS with the Ash desktop environment'
 url='https://chromium.googlesource.com/chromium/src.git'
 arch=('x86_64')
